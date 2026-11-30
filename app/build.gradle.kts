@@ -23,8 +23,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GITHUB_OWNER", "\"albabuskits\"")
         buildConfigField("String", "GITHUB_REPO", "\"muss\"")
-        buildConfigField("String", "FIREBASE_API_KEY", "\"AIzaSyDkwQCZvpe-Dw675Uo9NQ3mgJdcy8VN_yU\"")
-        buildConfigField("String", "FIREBASE_PROJECT_ID", "\"muss-b1fb8\"")
+        buildConfigField("String", "FIREBASE_API_KEY", "\"AIzaSyCTgmu7ekUoKHfUVlJOz5Thrgmso7ZaxZs\"")
+        buildConfigField("String", "FIREBASE_PROJECT_ID", "\"muss-app-4d0f8\"")
         buildConfigField("String", "OWNER_WHATSAPP", "\"967779177745\"")
     }
 

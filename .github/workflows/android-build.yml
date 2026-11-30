@@ -1,0 +1,124 @@
+name: Build & Release MUSS Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: "Optional version tag to publish as a GitHub Release (e.g. v1.0.1). Leave empty to only build APK artifact."
+        required: false
+        default: ""
+      release_notes:
+        description: "Optional release notes shown in the app's update popup."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Cache debug keystore for consistent updates
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore-v1
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Determine app version
+        id: version
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ github.event.inputs.release_version }}" ]]; then
+            RAW_TAG="${{ github.event.inputs.release_version }}"
+            SHOULD_RELEASE="true"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            RAW_TAG="${GITHUB_REF#refs/tags/}"
+            SHOULD_RELEASE="true"
+          else
+            RAW_TAG="v1.0.0"
+            SHOULD_RELEASE="false"
+          fi
+          CLEAN_VER="${RAW_TAG#v}"
+          echo "raw_tag=$RAW_TAG" >> "$GITHUB_OUTPUT"
+          echo "version_name=$CLEAN_VER" >> "$GITHUB_OUTPUT"
+          echo "version_code=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          echo "should_release=$SHOULD_RELEASE" >> "$GITHUB_OUTPUT"
+
+      - name: Decode release keystore if configured
+        id: keystore
+        shell: bash
+        run: |
+          if [[ -n "${{ secrets.KEYSTORE_BASE64 }}" ]]; then
+            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "has_release_keystore=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_release_keystore=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest --no-daemon
+
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug -PversionName="${{ steps.version.outputs.version_name }}" -PversionCode="${{ steps.version.outputs.version_code }}" --no-daemon
+
+      - name: Build Signed Release APK (if keystore configured)
+        if: steps.keystore.outputs.has_release_keystore == 'true'
+        env:
+          RELEASE_KEYSTORE_PATH: ${{ runner.temp }}/release.keystore
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleRelease -PversionName="${{ steps.version.outputs.version_name }}" -PversionCode="${{ steps.version.outputs.version_code }}" --no-daemon
+
+      - name: Prepare final APK asset
+        id: apk
+        shell: bash
+        run: |
+          mkdir -p dist
+          if [[ "${{ steps.keystore.outputs.has_release_keystore }}" == "true" ]]; then
+            SRC_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          else
+            SRC_APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          fi
+          OUT_NAME="MUSS-${{ steps.version.outputs.raw_tag }}.apk"
+          cp "$SRC_APK" "dist/$OUT_NAME"
+          echo "apk_path=dist/$OUT_NAME" >> "$GITHUB_OUTPUT"
+          echo "apk_name=$OUT_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MUSS-APK-${{ steps.version.outputs.raw_tag }}
+          path: ${{ steps.apk.outputs.apk_path }}
+
+      - name: Publish GitHub Release (triggers automatic update popup in app)
+        if: steps.version.outputs.should_release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.raw_tag }}
+          name: MUSS ${{ steps.version.outputs.raw_tag }}
+          body: ${{ github.event.inputs.release_notes || format('إصدار جديد من تطبيق MUSS ({0})', steps.version.outputs.raw_tag) }}
+          files: ${{ steps.apk.outputs.apk_path }}
+          generate_release_notes: true
